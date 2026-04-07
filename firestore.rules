@@ -1,0 +1,119 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Fields:
+    //   - name: string
+    //   - email: string
+    //   - mobile: string
+    //   - role: string (sales, admin)
+    //   - active: bool
+    //   - uid: string
+    //
+    // Collection: visits
+    // Fields:
+    //   - user_id: string
+    //   - user_name: string
+    //   - checkin_time: timestamp
+    //   - checkout_time: timestamp
+    //   - lat: number
+    //   - lng: number
+    //   - image: string
+    //   - doctor_name: string
+    //   - degree: string
+    //   - mobile: string
+    //   - remarks: string
+    //   - visit_type: string
+    //
+    // Collection: gps_logs
+    // Fields:
+    //   - user_id: string
+    //   - timestamp: timestamp
+    //   - lat: number
+    //   - lng: number
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         (request.auth.token.email == "drshekhar@whcglobal.in" && request.auth.token.email_verified == true));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['name', 'email', 'role', 'uid']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
+             data.email is string && data.email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$") &&
+             data.role in ['sales', 'admin'] &&
+             data.uid == request.auth.uid;
+    }
+
+    function isValidVisit(data) {
+      return data.keys().hasAll(['user_id', 'checkin_time', 'lat', 'lng', 'doctor_name']) &&
+             data.user_id == request.auth.uid &&
+             data.lat is number && data.lng is number &&
+             data.doctor_name is string && data.doctor_name.size() > 0 && data.doctor_name.size() < 200;
+    }
+
+    function isValidGPSLog(data) {
+      return data.keys().hasAll(['user_id', 'timestamp', 'lat', 'lng']) &&
+             data.user_id == request.auth.uid &&
+             data.lat is number && data.lng is number;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated() && (isOwner(userId) || isAdmin());
+      allow create: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isAuthenticated() && (isOwner(userId) || isAdmin()) && isValidUser(request.resource.data);
+    }
+
+    match /visits/{visitId} {
+      allow read: if isAuthenticated() && (resource.data.user_id == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && isValidVisit(request.resource.data);
+      allow update: if isAuthenticated() && (resource.data.user_id == request.auth.uid || isAdmin()) && isValidVisit(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /gps_logs/{logId} {
+      allow read: if isAuthenticated() && (resource.data.user_id == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && isValidGPSLog(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /attendance/{attendanceId} {
+      allow read: if isAuthenticated() && (resource.data.user_id == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
+      allow update: if isAuthenticated() && (resource.data.user_id == request.auth.uid || isAdmin());
+    }
+
+    match /messages/{messageId} {
+      allow read: if isAuthenticated() && (resource.data.to_id == request.auth.uid || resource.data.from_id == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && (isAdmin() || request.resource.data.from_id == request.auth.uid);
+      allow update: if isAuthenticated() && (resource.data.to_id == request.auth.uid || isAdmin());
+    }
+
+    match /master_data/{entityId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+  }
+}
